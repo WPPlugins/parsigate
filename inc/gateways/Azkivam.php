@@ -2,6 +2,8 @@
 
 namespace ParsiGate\gateways;
 
+if (!defined('ABSPATH')) exit;
+
 class Azkivam extends Base
 {
     public function pay(array $args = []): array
@@ -94,7 +96,7 @@ class Azkivam extends Base
     {
 
         // Check Status
-        if (strtolower($args['status']) == 'done') {
+        if (strtolower($args['status']) != 'done') {
             return $this->error();
         }
 

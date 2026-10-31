@@ -2,6 +2,8 @@
 
 namespace ParsiGate\gateways;
 
+if (!defined('ABSPATH')) exit;
+
 use ParsiGate\Utility;
 use WPParsidate\Addons\ParsiGateOption\ParsiGateOption;
 
@@ -223,7 +225,7 @@ class Mellat extends Base
             }
 
             // Error
-            $error_messages = $this->get_error_message($json);
+            $error_messages = $this->get_error_message($json->return);
             return [
                 'status' => false,
                 'message' => $error_messages,

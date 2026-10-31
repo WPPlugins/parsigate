@@ -2,6 +2,8 @@
 
 namespace ParsiGate;
 
+if (!defined('ABSPATH')) exit;
+
 /**
  * @reference:
  * https://woocommerce.github.io/code-reference/files/woocommerce-includes-abstracts-abstract-wc-payment-gateway.html
@@ -111,12 +113,13 @@ class WC_Gateway extends \WC_Payment_Gateway
                 'title' => __('Gateway description', 'parsigate'),
                 'type' => 'textarea',
                 'description' => __('The description that will be displayed during the purchase process for the gateway', 'parsigate'),
-                'default' => ((isset($this->gateway['type']) and $this->gateway['type'] == "installment") ?
-                    /* translators: %s: Gateway name for credit/installment payments */
-                    sprintf(__("Credit and installment payments through %s", 'parsigate'), $this->method_title) :
-                    /* translators: %s: Payment gateway name for Shetab card payments */
-                    sprintf(__("Secure payment by all Shetab's cards through %s", 'parsigate'), $this->method_title)
-                )
+                'default' => (!empty($this->gateway['description']) ? $this->gateway['description'] :
+                    ((isset($this->gateway['type']) and $this->gateway['type'] == "installment") ?
+                        /* translators: %s: Gateway name for credit/installment payments */
+                        sprintf(__("Credit and installment payments through %s", 'parsigate'), $this->method_title) :
+                        /* translators: %s: Payment gateway name for Shetab card payments */
+                        sprintf(__("Secure payment by all Shetab's cards through %s", 'parsigate'), $this->method_title)
+                    ))
             ]
         ];
 
@@ -473,6 +476,12 @@ class WC_Gateway extends \WC_Payment_Gateway
             wp_die(esc_html__('Invalid order id.', 'parsigate'));
         }
 
+        $order = wc_get_order($order_id);
+
+        if (!$order) {
+            wp_die(esc_html__('Invalid order id.', 'parsigate'));
+        }
+
         $raw_body = file_get_contents('php://input');
         $body = json_decode($raw_body, true);
         if (json_last_error() === JSON_ERROR_NONE and is_array($body)) {
@@ -491,8 +500,6 @@ class WC_Gateway extends \WC_Payment_Gateway
             absint($order_id),
             sanitize_key($this->id)
         );
-
-        $order = wc_get_order($order_id);
 
         switch ($action) {
             case 'redirect':
@@ -539,6 +546,17 @@ class WC_Gateway extends \WC_Payment_Gateway
 
     public function verify_payment($order, $request)
     {
+        // The callback must belong to an order that was placed with this gateway.
+        if ($order->get_payment_method() !== $this->id) {
+            wp_die(esc_html__('Invalid order id.', 'parsigate'), '', ['response' => 403]);
+        }
+
+        // Never re-process an order that is already paid (e.g. a refreshed or replayed callback).
+        if ($order->is_paid()) {
+            wp_safe_redirect($this->get_return_url($order));
+            exit;
+        }
+
         $option = WooCommerce::get_gateway_option($this->id);
         $amount = $this->get_amount($order);
 
@@ -560,7 +578,11 @@ class WC_Gateway extends \WC_Payment_Gateway
         }
 
         if ($params instanceof \WP_Error) {
-            $this->set_failed_payment($order, ['message' => $params->get_error_message()]);
+            $this->set_failed_payment(
+                $order,
+                ['message' => $params->get_error_message()]
+            );
+            return;
         }
 
         $verify = $class->verify(apply_filters('parsigate_gateway_verify_payment_params', $params, $order, $this->id));
@@ -576,7 +598,7 @@ class WC_Gateway extends \WC_Payment_Gateway
 
     public function set_completed_payment($order, $transaction_id, $verify)
     {
-        $pre = apply_filters('parsigate_gateway_set_completed', null, $order, $transaction_id, $this->id);
+        $pre = apply_filters('parsigate_gateway_set_completed', null, $order, $transaction_id, $this->id, $this);
         if (!is_null($pre)) {
             return $pre;
         }

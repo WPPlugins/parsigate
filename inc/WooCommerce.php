@@ -9,8 +9,6 @@ class WooCommerce
 
     private ?array $block_gateways = null;
 
-    public static string $test_gateway_query = 'wc-parsigate-test-gateway';
-
     public function __construct()
     {
         // Define Classic Gateway
@@ -20,9 +18,6 @@ class WooCommerce
         add_action('woocommerce_blocks_loaded', array($this, 'woocommerce_blocks_loaded'));
         add_action('wp_enqueue_scripts', [$this, 'enqueue_block_scripts']);
 
-        // Define Test Gateway Page
-        add_action('init', [$this, 'test_gateway_page']);
-
         // Ltr Input Class
         add_action('admin_enqueue_scripts', [$this, 'admin_enqueue_scripts']);
     }
@@ -31,13 +26,23 @@ class WooCommerce
     {
         $gateways = Gateways::list();
         foreach ($gateways as $gateway_id => $option) {
+            // Check enable
             if (!Gateways::enable($gateway_id) || !in_array('woocommerce', $option['usage'])) {
                 continue;
             }
 
+            // Do Action
+            do_action('parsigate_before_woocommerce_gateway_loaded', $gateway_id);
+
+            // Setup Gateway
             $gateway_class = new \ParsiGate\WC_Gateway();
             $gateway_class->setup_gateway($gateway_id);
+
+            // Append to list
             $methods[] = $gateway_class;
+
+            // Do Action
+            do_action('parsigate_after_woocommerce_gateway_loaded', $gateway_id);
         }
 
         return $methods;
@@ -127,48 +132,6 @@ class WooCommerce
         return get_option('woocommerce_' . $id . '_settings', []);
     }
 
-    public function test_gateway_page()
-    {
-        if (isset($_GET[self::$test_gateway_query]) and is_numeric($_GET[self::$test_gateway_query]) and !empty($_GET['callback_url']) and !empty($_GET['parsigate_nonce'])) {
-
-            $nonce = isset($_GET['parsigate_nonce']) ? sanitize_text_field(wp_unslash($_GET['parsigate_nonce'])) : '';
-            if (!wp_verify_nonce($nonce, 'parsigate_test_gateway_' . absint($_GET[self::$test_gateway_query]))) {
-                wp_die(
-                    esc_html__('Security verification failed. Invalid or expired nonce.', 'parsigate'),
-                    esc_html__('Security Error', 'parsigate'),
-                    ['response' => 403]
-                );
-            }
-
-            $callback_url = urldecode_deep(sanitize_text_field(wp_unslash($_GET['callback_url'])));
-            $order_id = sanitize_text_field(absint($_GET[self::$test_gateway_query]));
-            $order = wc_get_order($order_id);
-            if (!$order) {
-                wp_die(esc_html__('Order ID is Invalid.', 'parsigate'));
-            }
-
-            if ($order->get_status() != 'pending') {
-                wp_die(esc_html__('Order Status is not pending payment.', 'parsigate'));
-            }
-
-            wp_enqueue_style('parsigate-test-gateway', \ParsiGate::$plugin_url . '/assets/css/test-gateway.min.css', array(), \ParsiGate::$plugin_version, 'all');
-
-            $template = apply_filters('parsigate_test_gateway_template', \ParsiGate::$plugin_path . '/inc/templates/test-gateway.php');
-            if (file_exists($template)) {
-                ob_start();
-                include $template;
-                $output = ob_get_contents();
-                ob_end_clean();
-                wp_die(
-                // phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped
-                    $output,
-                    esc_html__('Test Gateway', 'parsigate'),
-                    array('response' => 200)
-                );
-            }
-        }
-    }
-
     public static function get_order_description($order, $gateway = null)
     {
         $name = $order->get_billing_company();
@@ -223,6 +186,34 @@ class WooCommerce
         }
 
         return apply_filters('parsigate_get_order_price', $amount, $order, $raw, $gateway);
+    }
+
+    public static function is_gateway_option_page($gateway_id): bool
+    {
+        global $pagenow;
+
+        // phpcs:disable WordPress.Security.NonceVerification.Missing
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended
+
+        if (!is_admin()) {
+            return false;
+        }
+
+        $page = $tab = $section = '';
+        if (isset($_GET['page']) and isset($_GET['tab']) and isset($_GET['section'])) {
+
+            $page = sanitize_text_field(wp_unslash($_GET['page']) ?? '');
+            $tab = sanitize_text_field(wp_unslash($_GET['tab']) ?? '');
+            $section = sanitize_text_field(wp_unslash($_GET['section']) ?? '');
+        }
+
+        if ($pagenow != "admin.php" || $page != 'wc-settings' || $tab != 'checkout' || $section != $gateway_id) {
+            return false;
+        }
+
+        return true;
+        // phpcs:enable WordPress.Security.NonceVerification.Missing
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
     }
 }
 

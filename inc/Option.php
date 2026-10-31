@@ -34,6 +34,30 @@ class ParsiGateOption extends Addon
     public function initAction(): void
     {
         add_filter('plugin_action_links', [$this, 'plugin_action_links'], 10, 2);
+        add_action('admin_enqueue_scripts', [$this, 'admin_enqueue_scripts']);
+    }
+
+    public function admin_enqueue_scripts($hook): void
+    {
+        // phpcs:disable WordPress.Security.NonceVerification.Missing
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended
+
+        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash($_GET['page'])) : '';
+        $tab  = isset($_GET['tab']) ? sanitize_text_field(wp_unslash($_GET['tab'])) : '';
+
+        if ($page !== WP_PARSI_KEY_SLUG || $tab !== $this->addonID) {
+            return;
+        }
+
+        wp_enqueue_style(
+            'parsigate-gateways-grid',
+            \ParsiGate::$plugin_url . '/assets/admin/gateways-grid.min.css',
+            [],
+            \ParsiGate::$plugin_version
+        );
+
+        // phpcs:enable WordPress.Security.NonceVerification.Missing
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
     }
 
     /* @hook */
@@ -69,9 +93,25 @@ class ParsiGateOption extends Addon
 
                 foreach (Gateways::choices($key) as $gateway_key => $gateway_title) {
 
+                    $img = '';
+                    $logo = null;
+                    $gateway = Gateways::get($gateway_key);
+                    if(isset($gateway['logo']) and !empty($gateway['logo'])) {
+                        $logo = $gateway['logo'];
+                    } else {
+                        $image = \ParsiGate::$plugin_path . '/assets/logo/' . $gateway_key . '.png';
+                        if (file_exists($image)) {
+                            $logo = \ParsiGate::$plugin_url . '/assets/logo/' . $gateway_key . '.png';
+                        }
+                    }
+
+                    if (!empty($logo)) {
+                        $img = wp_kses_post('<img src="' . esc_url($logo) . '" alt="' . esc_attr($gateway_title) . '" style="width: 30px;height: auto;vertical-align: -10px; margin-left: 5px;">');
+                    }
+
                     $settings[$gateway_key] = [
                         'id' => $gateway_key,
-                        'title' => $gateway_title,
+                        'title' => $img . $gateway_title,
                         'type' => 'toggle',
                         'value' => 1,
                         'default' => false,

@@ -5,11 +5,15 @@ namespace ParsiGate;
 use ParsiGate\gateways\AqayePardakht;
 use ParsiGate\gateways\AsanPardakht;
 use ParsiGate\gateways\Azkivam;
+use ParsiGate\gateways\CardToCard;
 use ParsiGate\gateways\DigiPay;
 use ParsiGate\gateways\IranKish;
+use ParsiGate\gateways\Jibit;
 use ParsiGate\gateways\Mellat;
 use ParsiGate\gateways\Melli;
 use ParsiGate\gateways\Parsian;
+use ParsiGate\gateways\ParsPal;
+use ParsiGate\gateways\Vandar;
 use ParsiGate\gateways\Pasargad;
 use ParsiGate\gateways\PayPing;
 use ParsiGate\gateways\Saderat;
@@ -19,6 +23,7 @@ use ParsiGate\gateways\SnappPay;
 use ParsiGate\gateways\Tara;
 use ParsiGate\gateways\Test;
 use ParsiGate\Gateways\ZarinPal;
+use ParsiGate\gateways\ZarinPlus;
 use ParsiGate\gateways\Zibal;
 use WPParsidate\Addons\ParsiGateOption\ParsiGateOption;
 
@@ -36,7 +41,7 @@ class Gateways
             'bank' => __('Bank Gateway', 'parsigate'),
             'intermediary' => __('Intermediary Gateway', 'parsigate'),
             'installment' => __('Installment Gateway', 'parsigate'),
-            'test' => __('Test Gateway', 'parsigate'),
+            'offline' => __('Offline Gateway', 'parsigate')
         ];
 
         return apply_filters('parsigate_gateways_types', $list);
@@ -410,12 +415,12 @@ class Gateways
                             'username' => $option['username'],
                             'password' => $option['password'],
                             'serviceTypeId' => 1,
-                            'merchantConfigurationId' => $option['merchant_id'],
-                            'localInvoiceId' => $order->get_meta('localInvoiceId', true, ''),
-                            'amountInRials' => $amount,
+                            'merchantConfigurationId' => (int) $option['merchant_id'],
+                            'localInvoiceId' => (int) $order->get_meta('localInvoiceId', true, ''),
+                            'amountInRials' => (int) $amount,
                             'localDate' => (new \DateTime('Asia/Tehran'))->format('Ymd His'),
                             'callbackURL' => $callback_url,
-                            'paymentId' => $order->get_id(),
+                            'paymentId' => '0',
                             'additionalData' => '',
                         ];
                     },
@@ -718,6 +723,124 @@ class Gateways
                     }
                 ]
             ],
+            'vandar' => [
+                'title' => __('Vandar', 'parsigate'),
+                'class' => Vandar::class,
+                'website' => 'vandar.io',
+                'type' => 'intermediary',
+                'usage' => ['woocommerce'],
+                'woocommerce' => [
+                    'sandbox' => false,
+                    'settings' => [
+                        'api_key' => [
+                            'title' => __('API Key', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'description' => __('Enter the Vandar IPG API key.', 'parsigate'),
+                            'desc_tip' => false,
+                            'class' => 'pg-ltr-input'
+                        ]
+                    ],
+                    'pay' => function ($amount, $order, $option, $callback_url, $class) {
+                        $mobile = $order->get_billing_phone();
+
+                        if (function_exists('eng_number')) {
+                            $mobile = eng_number($mobile);
+                        }
+
+                        return [
+                            'api_key' => $option['api_key'] ?? '',
+                            'amount' => $amount,
+                            'callback_url' => $callback_url,
+                            'mobile_number' => $mobile,
+                            'factorNumber' => (string)$order->get_id(),
+                            'description' => WooCommerce::get_order_description($order, 'vandar'),
+                        ];
+                    },
+                    'verify' => function ($amount, $order, $option, $class, $request) {
+                        $token = isset($request['get']['token'])
+                            ? sanitize_text_field($request['get']['token'])
+                            : '';
+
+                        $payment_status = isset($request['get']['payment_status'])
+                            ? sanitize_text_field($request['get']['payment_status'])
+                            : '';
+
+                        $authority = (string)$order->get_meta('authority', true);
+
+                        if (
+                            empty($token) ||
+                            empty($authority) ||
+                            !hash_equals($authority, $token)
+                        ) {
+                            return new \WP_Error(
+                                'invalid_vandar_callback',
+                                __('Invalid Vandar callback token.', 'parsigate')
+                            );
+                        }
+
+                        return [
+                            'api_key' => $option['api_key'] ?? '',
+                            'token' => $token,
+                            'payment_status' => $payment_status,
+                            'amount' => $amount,
+                            'order_id' => (string)$order->get_id(),
+                        ];
+                    }
+                ]
+            ],
+            'parspal' => [
+                'title' => __('ParsPal', 'parsigate'),
+                'class' => ParsPal::class,
+                'website' => 'parspal.com',
+                'type' => 'intermediary',
+                'usage' => ['woocommerce'],
+                'woocommerce' => [
+                    'sandbox' => true,
+                    'settings' => [
+                        'merchant_id' => [
+                            'title' => __('API Key', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'description' => __('Please enter the gateway API Key', 'parsigate'),
+                            'desc_tip' => false,
+                            'class' => 'pg-ltr-input'
+                        ]
+                    ],
+                    'pay' => function ($amount, $order, $option, $callback_url, $class) {
+
+                        $name = $order->get_billing_company();
+                        if (!empty($order->get_billing_first_name()) || !empty($order->get_billing_last_name())) {
+                            $name = trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name());
+                        }
+
+                        return [
+                            'sandbox' => isset($option['sandbox']) && $option['sandbox'] === 'yes',
+                            'merchant_id' => $option['merchant_id'] ?? '',
+                            'amount' => $amount,
+                            'return_url' => $callback_url,
+                            'order_id' => (string)$order->get_id(),
+                            'description' => WooCommerce::get_order_description($order, 'parspal'),
+                            'name' => $name,
+                            'mobile' => eng_number($order->get_billing_phone()),
+                            'email' => $order->get_billing_email(),
+                        ];
+                    },
+                    'verify' => function ($amount, $order, $option, $class, $request) {
+
+                        $status = isset($request['get']['status']) ? sanitize_text_field($request['get']['status']) : '';
+                        $receipt_number = isset($request['get']['receipt_number']) ? sanitize_text_field($request['get']['receipt_number']) : '';
+
+                        return [
+                            'sandbox' => isset($option['sandbox']) && $option['sandbox'] === 'yes',
+                            'merchant_id' => $option['merchant_id'] ?? '',
+                            'amount' => $amount,
+                            'status' => $status,
+                            'receipt_number' => $receipt_number,
+                        ];
+                    }
+                ]
+            ],
             'aqayepardakht' => [
                 'title' => __('AqayePardakht', 'parsigate'),
                 'class' => AqayePardakht::class,
@@ -803,6 +926,112 @@ class Gateways
                             'amount' => $amount,
                             'token' => $token,
                             'status' => $status
+                        ];
+                    }
+                ]
+            ],
+            'jibit' => [
+                'title' => __('Jibit', 'parsigate'),
+                'class' => Jibit::class,
+                'website' => 'jibit.ir',
+                'type' => 'intermediary',
+                'usage' => ['woocommerce'],
+                'auth' => function ($option, $class, $args) {
+
+                    $tokens = new Tokens('jibit');
+                    if (!$tokens->is_valid()) {
+
+                        $token = $class->call('token', [
+                            'apiKey' => $option['apiKey'],
+                            'secretKey' => $option['secretKey']
+                        ]);
+                        if ($token['success'] === false) {
+                            return new \WP_Error('invalid_token', $token['message']);
+                        }
+
+                        $access_token = $token['data']['accessToken'];
+                        $tokens->store($access_token, (int)(HOUR_IN_SECONDS * 20));
+                    } else {
+
+                        $access_token = $tokens->get_value();
+                    }
+
+                    return $access_token;
+                },
+                'woocommerce' => [
+                    'sandbox' => false,
+                    'settings' => [
+                        'apiKey' => [
+                            'title' => __('apiKey', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'description' => __('Please enter the gateway apiKey.', 'parsigate'),
+                            'desc_tip' => false,
+                            'class' => 'pg-ltr-input'
+                        ],
+                        'secretKey' => [
+                            'title' => __('secretKey', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'description' => __('Please enter the gateway secretKey.', 'parsigate'),
+                            'desc_tip' => false,
+                            'class' => 'pg-ltr-input'
+                        ]
+                    ],
+                    'pay' => function ($amount, $order, $option, $callback_url, $class) {
+
+                        $tokens = new Tokens('jibit');
+                        $args = [
+                            'token' => $tokens->get_value(),
+                            'amount' => $amount,
+                            'currency' => 'IRR',
+                            'wage' => 0,
+                            'description' => WooCommerce::get_order_description($order, 'jibit'),
+                            'callbackUrl' => $callback_url,
+                            'clientReferenceNumber' => $order->get_id()
+                        ];
+
+                        // userIdentifier
+                        $user_id = (int)$order->get_user_id();
+                        if ($user_id > 0) {
+                            $user = get_userdata($user_id);
+                            if ($user) {
+                                $args['userIdentifier'] = $user->user_login;
+                            }
+                        }
+
+                        // Mobile
+                        $mobile = eng_number($order->get_billing_phone());
+                        if (!empty($mobile) and preg_match('/^09[0-9]{9}/i', $mobile)) {
+                            $args['payerMobileNumber'] = $mobile;
+                            $args['checkPayerMobileNumber'] = true;
+                        }
+
+                        // Return
+                        return $args;
+                    },
+                    'verify' => function ($amount, $order, $option, $class, $request) {
+
+                        $status = (isset($request['post']['status']) ? sanitize_text_field($request['post']['status']) : '');
+                        $purchaseId = (isset($request['post']['purchaseId']) ? sanitize_text_field($request['post']['purchaseId']) : '');
+
+                        // The purchase must be the one created for this order
+                        $authority = (string)$order->get_meta('authority', true);
+                        if (empty($purchaseId) || empty($authority) || !hash_equals($authority, (string)$purchaseId)) {
+                            return new \WP_Error(
+                                'invalid_jibit_callback',
+                                __('Invalid Jibit callback.', 'parsigate')
+                            );
+                        }
+
+                        // Get Token
+                        $tokens = new Tokens('jibit');
+
+                        // Return
+                        return [
+                            'token' => $tokens->get_value(),
+                            'status' => $status,
+                            'purchaseId' => $purchaseId
                         ];
                     }
                 ]
@@ -1086,7 +1315,7 @@ class Gateways
                     'pay' => function ($amount, $order, $option, $callback_url, $class) {
 
                         // Get Mobile Number
-                        $mobile = $order->get_billing_phone();
+                        $mobile = eng_number($order->get_billing_phone());
 
                         // Items
                         $items = [];
@@ -1289,13 +1518,126 @@ class Gateways
                     }
                 ]
             ],
+            'zarinplus' => [
+                'title' => __('ZarinPlus', 'parsigate'),
+                'class' => ZarinPlus::class,
+                'website' => 'zarinplus.com',
+                'type' => 'installment',
+                'usage' => ['woocommerce'],
+                'woocommerce' => [
+                    'settings' => [
+                        'token' => [
+                            'title' => __('Merchant token', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'description' => apply_filters('parsigate_zarinplus_token_description', __('Please enter the gateway merchant token.', 'parsigate')),
+                            'desc_tip' => false,
+                            'class' => 'pg-ltr-input'
+                        ]
+                    ],
+                    'pay' => function ($amount, $order, $option, $callback_url, $class) {
 
-            // Test Gateway
+                        return [
+                            'amount' => $amount,
+                            'cancel' => wc_get_checkout_url(),
+                            'success' => $callback_url,
+                            'item' => WooCommerce::get_order_description($order, 'zarinplus'),
+                            'cellphone' => $order->get_billing_phone(),
+                            'email' => $order->get_billing_email(),
+                            'token' => $option['token'],
+                            'gateway_slug' => 'zarinplus'
+                        ];
+                    },
+                    'verify' => function ($amount, $order, $option, $class, $request) {
+
+                        $authority = (isset($request['get']['authority']) ? sanitize_text_field($request['get']['authority']) : '');
+                        return [
+                            'authority' => $authority,
+                            "token" => $option['token'],
+                            "amount" => $amount
+                        ];
+                    }
+                ]
+            ],
+
+            // Offline Gateway
+            'cardtocard' => [
+                'title' => __('Card To Card', 'parsigate'),
+                'class' => CardToCard::class,
+                'website' => '',
+                'type' => 'offline',
+                'usage' => ['woocommerce'],
+                'woocommerce' => [
+                    'sandbox' => false,
+                    'settings' => [
+                        'account_name' => array(
+                            'title' => __('Full Name / Company Name', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                        ),
+                        'bank_name' => array(
+                            'title' => __('Bank Name', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                        ),
+                        'bank_account' => array(
+                            'title' => __('Bank Account Number', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'class' => 'pg-ltr-input'
+                        ),
+                        'iban' => array(
+                            'title' => __('IBAN', 'parsigate'),
+                            'type' => 'text',
+                            'description' => __('Example: IR...', 'parsigate'),
+                            'default' => '',
+                            'class' => 'pg-ltr-input'
+                        ),
+                        'card_number' => array(
+                            'title' => __('Card Number', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '',
+                            'class' => 'pg-ltr-input'
+                        ),
+                        'max_file_size' => array(
+                            'title' => __('Max Image size (MB)', 'parsigate'),
+                            'type' => 'text',
+                            'default' => '5',
+                            'class' => 'pg-ltr-input'
+                        ),
+                        'instructions' => array(
+                            'title' => __('Instructions for the Information Form', 'parsigate'),
+                            'type' => 'textarea',
+                            'default' => __('Please transfer the desired amount using the bank information below, then attach the payment receipt.', 'parsigate'),
+                            'desc_tip' => false,
+                        ),
+                        'success_message' => array(
+                            'title' => __('Message After Receipt Submission', 'parsigate'),
+                            'type' => 'textarea',
+                            'default' => __('Your payment information has been received and will be reviewed shortly.', 'parsigate'),
+                            'desc_tip' => false,
+                        )
+                    ],
+                    'pay' => function ($amount, $order, $option, $callback_url, $class) {
+
+                        return [
+                            "authority" => $order->get_id(),
+                            "redirect" => $callback_url,
+                        ];
+                    },
+                    'verify' => function ($amount, $order, $option, $class, $request) {
+
+                        return [
+                            'transaction_id' => '',
+                        ];
+                    }
+                ]
+            ],
             'test' => [
                 'title' => __('Test Gateway', 'parsigate'),
                 'class' => Test::class,
                 'website' => 'wp-parsi.com',
-                'type' => 'test',
+                'type' => 'offline',
                 'usage' => ['woocommerce'],
                 'woocommerce' => [
                     'pay' => function ($amount, $order, $option, $callback_url, $class) {
@@ -1323,18 +1665,25 @@ class Gateways
     public static function get($name)
     {
         $list = self::list();
-        return $list[$name] ? apply_filters('parsigate_gateway', $list[$name], $name) : false;
+        return apply_filters('parsigate_gateway', ($list[$name] ?? false), $name);
     }
 
     public static function enable($id): bool
     {
-        $item = self::get(strtolower($id));
+        $gateway_id = strtolower($id);
+        $item = self::get($gateway_id);
         if (!$item) {
             return false;
         }
 
-        $option = ParsiGateOption::get(strtolower($id));
-        return ((int)$option == 1);
+        if (isset($item['force_enable']) and $item['force_enable'] === true) {
+            $enable = true;
+        } else {
+            $option = ParsiGateOption::get($gateway_id);
+            $enable = ((int)$option == 1);
+        }
+
+        return apply_filters('parsigate_enable_gateway', $enable, $id);
     }
 
     public static function choices($type = null, $enable = null): array
@@ -1348,6 +1697,12 @@ class Gateways
         $choices = [];
 
         foreach ($list as $id => $array) {
+            // Check hidden Choices
+            if (isset($array['hidden']) and $array['hidden'] === true) {
+                continue;
+            }
+
+            // Check Enable
             if (is_bool($enable) and $enable === true and self::enable($id) === false) {
                 continue;
             }
