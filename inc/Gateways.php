@@ -667,7 +667,17 @@ class Gateways
                     'verify' => function ($amount, $order, $option, $class, $request) {
 
                         $success = (isset($request['get']['success']) ? sanitize_text_field($request['get']['success']) : '');
-                        $trackId = (isset($request['get']['trackId']) ? sanitize_text_field($request['get']['trackId']) : '');
+
+                        // Zibal trackId is always numeric. Keep digits only so nothing else
+                        // from the callback URL is sent to the bank or stored in the log.
+                        $trackId = ((isset($request['get']['trackId']) && is_scalar($request['get']['trackId'])) ? preg_replace('/\D/', '', (string)$request['get']['trackId']) : '');
+
+                        // Zibal verify does not check the amount and also accepts an already
+                        // verified trackId (result 201), so the trackId must be the one issued
+                        // for this order. Otherwise a paid cheap order could settle this one.
+                        if ($success == '1' && !Gateways::is_issued_for_order($order, $trackId)) {
+                            return Gateways::not_issued_for_order_error();
+                        }
 
                         return [
                             'sandbox' => isset($option['sandbox']) and $option['sandbox'] == 'yes',
